@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import * as XLSX from 'xlsx';
 import {
   Stethoscope, Search, Download, RefreshCw, Clock, CheckCircle2,
   XCircle, Activity, Users, ChevronLeft, ChevronRight,
@@ -11,6 +10,7 @@ import {
   Tooltip, Legend,
 } from 'recharts';
 import { supabase } from '../supabaseClient';
+import { exportPadronToStyledExcel } from './exportPadronExcel';
 import './padron-medicos.css';
 
 const YEARS_LIST = [2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
@@ -482,11 +482,13 @@ export default function PadronMedicosApp() {
   const [filterEspecialidad, setFilterEspecialidad] = useState('');
   const [filterModalidad, setFilterModalidad] = useState(''); // '' | 'solo_guardia' | 'excluir_guardia' | 'consultorio' | 'mixto'
   const [filterSede, setFilterSede] = useState('');
+  const [sedeOnlyPrincipal, setSedeOnlyPrincipal] = useState(false);
   const [filterObraSocial, setFilterObraSocial] = useState('');
   const [filterSeguro, setFilterSeguro] = useState(''); // '' | 'con_seguro' | 'sin_seguro' | 'con_cuil' | 'con_sss'
   const [onlyWithPhoto, setOnlyWithPhoto] = useState(false);
   const [includeGenericos, setIncludeGenericos] = useState(false);
   const [sortBy, setSortBy] = useState('ultima_desc');
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   // Expansión de especialidades secundarias ("Ver más") y pestaña activa de Ficha 360°
   const [expandedEspIds, setExpandedEspIds] = useState({});
@@ -670,8 +672,13 @@ export default function PadronMedicosApp() {
       if (filterSeguro === 'liquida' && !(p.total_liquidaciones > 0)) return false;
       if (filterSeguro === 'jefe_servicio' && !p.es_jefe_servicio) return false;
       if (filterSede) {
-        const hasSede = (p.sedes || []).some(s => s.sede === filterSede);
-        if (!hasSede) return false;
+        const sedesArr = p.sedes || [];
+        if (sedeOnlyPrincipal) {
+          if (sedesArr[0]?.sede !== filterSede) return false;
+        } else {
+          const hasSede = sedesArr.some(s => s.sede === filterSede);
+          if (!hasSede) return false;
+        }
       }
       if (filterObraSocial) {
         const hasOS = (p.top_obras_sociales || []).some(o => o.nombre === filterObraSocial);
@@ -692,7 +699,7 @@ export default function PadronMedicosApp() {
       }
       return true;
     };
-  }, [onlyWithPhoto, filterEstado, filterModalidad, filterSeguro, filterSede, filterObraSocial, searchTerm]);
+  }, [onlyWithPhoto, filterEstado, filterModalidad, filterSeguro, filterSede, sedeOnlyPrincipal, filterObraSocial, searchTerm]);
 
   // Aplicar filtros y ordenamiento (estricto por 1ª especialidad cuando hay filtro activo)
   const filteredDoctors = useMemo(() => {
@@ -742,7 +749,11 @@ export default function PadronMedicosApp() {
 
   useEffect(() => {
     setPage(1);
-  }, [searchTerm, onlyWithPhoto, filterEstado, filterModalidad, filterSeguro, filterEspecialidad, filterSede, filterObraSocial, includeGenericos, sortBy]);
+  }, [searchTerm, onlyWithPhoto, filterEstado, filterModalidad, filterSeguro, filterEspecialidad, filterSede, sedeOnlyPrincipal, filterObraSocial, includeGenericos, sortBy]);
+
+  useEffect(() => {
+    if (!filterSede) setSedeOnlyPrincipal(false);
+  }, [filterSede]);
 
   useEffect(() => {
     setShowSecundariosPanel(false);
@@ -795,71 +806,81 @@ export default function PadronMedicosApp() {
     return Object.values(yearMap);
   }, [baseList]);
 
-  // Exportar a Excel (.xlsx)
-  function handleExportExcel() {
-    const wb = XLSX.utils.book_new();
-    const rowsExport = filteredDoctors.map(d => ({
-      'ID SALUS': d.id_personal,
-      'Código Alternativo': d.codigo_alternativo || '',
-      'Médico / Prestador': d.nombre,
-      'Profesión / Grupo SALUS': d.profesion_salus || '',
-      'Matrícula Provincial (MP)': d.matricula || '',
-      'N° Superintendencia Salud (SSS)': d.nro_sss || '',
-      'DNI': d.dni || d.nif || '',
-      'CUIL / CUIT': d.cuil || '',
-      'Razón Social / Facturación': d.razon_social || '',
-      'Dirección': d.direccion || '',
-      'Localidad': d.localidad || '',
-      'Código Postal': d.cp || '',
-      'Seguro Responsabilidad Civil': d.seguro || '',
-      'Vencimiento Seguro RC': formatDateAR(d.seguro_vencimiento),
-      'Especialidad Principal (1ª)': d.especialidad_principal || '',
-      'Especialidades Secundarias': (d.especialidades_secundarias || (d.especialidades || []).slice(1)).map(e => `${e.nombre} (${e.cantidad})`).join(', '),
-      'Jefe de Servicio (SALUS)': d.es_jefe_servicio ? 'Sí' : 'No',
-      'Servicios Asignados': (d.servicios_salus || []).map(s => s.nombre).join(' | '),
-      'Modalidad de Atención': d.modalidad_atencion || (d.es_solo_guardia ? 'Solo Guardia' : 'Consultorio / Programado'),
-      'Es Solo de Guardia': d.es_solo_guardia ? 'Sí' : 'No',
-      '% Atenciones en Guardia': d.pct_guardia !== undefined ? `${d.pct_guardia}%` : '0%',
-      'Agendas de Guardia (SALUS)': (d.agendas_guardia || []).map(a => `${a.nombre} (${a.cantidad})`).join(' | '),
-      'Guardia Oficial (Convenios)': d.guardia_oficial_convenios ? 'Sí' : 'No',
-      'Servicio Guardia (Convenios)': d.guardia_servicio || '',
-      'Franja Horaria Guardia': d.guardia_franja || '',
-      'Cargo Guardia': d.guardia_cargo || '',
-      'Actividad: Consultorio Externo': d.actividades_salus?.consultorio_externo || 0,
-      'Actividad: Guardia': d.actividades_salus?.guardia || 0,
-      'Actividad: Internación': d.actividades_salus?.internacion || 0,
-      'Actividad: Quirófano (CX)': d.actividades_salus?.quirofano || 0,
-      'Actividad: Interconsultas': d.actividades_salus?.interconsultas || 0,
-      'Actividad: Prácticas Médicas': d.actividades_salus?.practicas_medicas || 0,
-      'Liquida Honorarios en SALUS': d.total_liquidaciones > 0 ? 'Sí' : 'No',
-      'Última Liquidación SALUS': formatDateAR(d.ultima_liquidacion),
-      '% Gasto / Retención': d.pct_gasto_liquidacion ? `${d.pct_gasto_liquidacion}%` : '',
-      'Alquila Consultorio (SALUS)': d.alquila_consultorio ? 'Sí' : 'No',
-      'Detalle Alquiler': (d.alquileres_salus || []).map(a => `${a.sede}${a.importe > 0 ? ` ($${a.importe.toLocaleString('es-AR')})` : ''}`).join(' | '),
-      'Convenios Habilitados (PersonalMutuas)': d.convenios_habilitados_count || 0,
-      'Estado de Actividad': d.estado_actividad,
-      'Activo en Ficha SALUS': d.activo_salus ? 'Sí' : 'No',
-      'Primera Atención (Desde)': formatDateAR(d.primera_atencion),
-      'Última Atención (Hasta)': formatDateAR(d.ultima_atencion),
-      'Días sin atender': d.dias_sin_atender,
-      'Trayectoria': formatAntiguedad(d.primera_atencion, d.ultima_atencion),
-      'Total Atenciones Históricas': d.total_atenciones,
-      'Pacientes Únicos': d.pacientes_unicos,
-      'Atenciones Últimos 30 días': d.atenciones_30d,
-      'Atenciones Últimos 90 días': d.atenciones_90d,
-      'Atenciones Último Año': d.atenciones_365d,
-      'Meses Activos': d.meses_activos,
-      'Promedio Mensual': d.promedio_por_mes_activo,
-      'Sedes donde atiende': (d.sedes || []).map(s => `${s.sede} (${s.cantidad})`).join(' | '),
-      'Top 5 Atenciones más concurridas': (d.top_atenciones || []).slice(0, 5).map(a => `${a.nombre} (${a.cantidad})`).join(' | '),
-      'Top 5 Obras Sociales': (d.top_obras_sociales || []).slice(0, 5).map(o => `${o.nombre} (${o.cantidad})`).join(' | '),
-      'Teléfono': d.telefono || '',
-      'Email': d.email || '',
-    }));
+  // Metadatos legibles de filtros activos (para chips UI + cabecera del Excel)
+  const activeFiltersList = useMemo(() => {
+    const items = [];
+    if (searchTerm.trim()) {
+      items.push({ key: 'search', label: 'Búsqueda', value: `"${searchTerm.trim()}"`, clear: () => setSearchTerm('') });
+    }
+    if (filterEstado) {
+      items.push({ key: 'estado', label: 'Estado', value: filterEstado, clear: () => setFilterEstado('') });
+    }
+    if (filterEspecialidad) {
+      items.push({ key: 'esp', label: '1ª Especialidad', value: formatEspDisplayName(filterEspecialidad), clear: () => setFilterEspecialidad('') });
+    }
+    if (filterModalidad) {
+      const modLabels = {
+        guardia_convenios: 'Nómina Guardia Convenios',
+        solo_guardia: 'Solo de Guardia',
+        excluir_guardia: 'Sin Solo Guardia',
+        consultorio: 'Solo Consultorio / Programado',
+        mixto: 'Mixtos: Consultorio + Guardia',
+      };
+      items.push({ key: 'mod', label: 'Modalidad', value: modLabels[filterModalidad] || filterModalidad, clear: () => setFilterModalidad('') });
+    }
+    if (filterSede) {
+      const sedeLabels = {
+        'SAN LUIS SUR': 'Sede 1 (San Luis Sur)',
+        'SANTA FE': 'Sede Santa Fe',
+        'SAN LUIS NORTE': 'Sede 2 (San Luis Norte)',
+        'SAN LUIS SEDE 3': 'Sede 3 (San Luis 463)',
+      };
+      items.push({
+        key: 'sede',
+        label: sedeOnlyPrincipal ? 'Sede Principal' : 'Sede',
+        value: sedeLabels[filterSede] || filterSede,
+        clear: () => { setFilterSede(''); setSedeOnlyPrincipal(false); },
+      });
+    }
+    if (filterObraSocial) {
+      items.push({ key: 'os', label: 'Obra Social', value: filterObraSocial, clear: () => setFilterObraSocial('') });
+    }
+    if (filterSeguro) {
+      const segLabels = {
+        internacion: 'Hace Internación',
+        quirofano: 'Hace Quirófano (CX)',
+        interconsultas: 'Hace Interconsultas',
+        alquila: 'Alquila Consultorio',
+        liquida: 'Liquida en SALUS',
+        jefe_servicio: 'Jefe de Servicio',
+        con_cuil: 'Con CUIL / Razón Social',
+        con_seguro: 'Con Seguro RC',
+        sin_seguro: 'Sin Seguro RC',
+        con_sss: 'Con N° SSS',
+      };
+      items.push({ key: 'seg', label: 'Perfil/Legajo', value: segLabels[filterSeguro] || filterSeguro, clear: () => setFilterSeguro('') });
+    }
+    if (onlyWithPhoto) {
+      items.push({ key: 'foto', label: 'Fotografía', value: 'Solo con foto', clear: () => setOnlyWithPhoto(false) });
+    }
+    return items;
+  }, [searchTerm, filterEstado, filterEspecialidad, filterModalidad, filterSede, sedeOnlyPrincipal, filterObraSocial, filterSeguro, onlyWithPhoto]);
 
-    const ws = XLSX.utils.json_to_sheet(rowsExport);
-    XLSX.utils.book_append_sheet(wb, ws, 'Padron_Medicos_SALUS');
-    XLSX.writeFile(wb, `Padron_Medicos_SALUS_${new Date().toISOString().split('T')[0]}.xlsx`);
+  // Exportar a Excel Institucional (.xlsx con logo, colores Sanatorio Argentino y pie Innovación y Transformación Digital)
+  async function handleExportExcel() {
+    if (exportingExcel) return;
+    setExportingExcel(true);
+    try {
+      await exportPadronToStyledExcel(
+        filteredDoctors,
+        activeFiltersList.map(f => ({ label: f.label, value: f.value }))
+      );
+    } catch (err) {
+      console.error('Error generando Excel institucional:', err);
+      alert('No se pudo generar el Excel. Revisá la consola para más detalles.');
+    } finally {
+      setExportingExcel(false);
+    }
   }
 
   if (loading) {
@@ -904,9 +925,17 @@ export default function PadronMedicosApp() {
             type="button"
             className="pm-btn pm-btn--excel"
             onClick={handleExportExcel}
+            disabled={exportingExcel || filteredDoctors.length === 0}
+            title={activeFiltersList.length > 0
+              ? `Exportar solo los ${filteredDoctors.length} médicos filtrados con formato institucional`
+              : `Exportar el padrón completo (${filteredDoctors.length} médicos) con formato institucional`}
           >
-            <Download size={15} />
-            Exportar Padrón Excel ({filteredDoctors.length})
+            {exportingExcel ? <RefreshCw size={15} className="animate-spin" /> : <Download size={15} />}
+            {exportingExcel
+              ? 'Generando Excel...'
+              : activeFiltersList.length > 0
+              ? `Exportar Excel Filtrado (${filteredDoctors.length})`
+              : `Exportar Padrón Excel (${filteredDoctors.length})`}
           </button>
         </div>
       </div>
@@ -1057,144 +1086,200 @@ export default function PadronMedicosApp() {
         </div>
       </div>
 
-      {/* ─── BARRA DE FILTROS COMÚN ─── */}
+      {/* ─── BARRA DE FILTROS COMÚN (ESTÉTICA QOAG EN 2 FILAS ALINEADAS) ─── */}
       {activeTab !== 'analitica' && (
-        <div className="pm-filters">
-          <div className="pm-search-wrap">
-            <Search
-              size={15}
-              style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
+        <div className="pm-filters-card">
+          <div className="pm-filters__row">
+            <div className="pm-search-wrap">
+              <Search
+                size={15}
+                style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
+              />
+              <input
+                type="text"
+                className="pm-search-input"
+                placeholder="Buscar por apellido, nombre, matrícula, DNI, CUIL, razón social, seguro, dirección o N° SSS..."
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+              />
+            </div>
+
+            <EspecialidadSearchSelect
+              options={allEspecialidades}
+              value={filterEspecialidad}
+              onChange={setFilterEspecialidad}
             />
-            <input
-              type="text"
-              className="pm-search-input"
-              placeholder="Buscar por apellido, nombre, matrícula, DNI, CUIL, razón social, seguro, dirección o N° SSS..."
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-            />
+
+            <select
+              className="pm-select"
+              value={filterEstado}
+              onChange={e => setFilterEstado(e.target.value)}
+            >
+              <option value="">Estado: Todos ({baseList.length})</option>
+              <option value="Activo">🟢 Activos ≤ 90 días ({kpis.activos})</option>
+              <option value="Baja Frecuencia">🟡 Baja Frecuencia 91-365d ({kpis.bajaFrec})</option>
+              <option value="Inactivo">🔴 Inactivos &gt; 365 días ({kpis.inactivos})</option>
+            </select>
+
+            <select
+              className="pm-select"
+              value={filterModalidad}
+              onChange={e => setFilterModalidad(e.target.value)}
+              title="Filtrar según si el médico atiende en Consultorio o en Agendas de Guardia"
+            >
+              <option value="">Modalidad: Todas</option>
+              <option value="guardia_convenios">📋 Nómina Guardia Convenios ({kpis.guardiaConvenios})</option>
+              <option value="solo_guardia">🚨 Solo de Guardia ({kpis.soloGuardia})</option>
+              <option value="excluir_guardia">🚫 Excluir Solo Guardia ({kpis.total - kpis.soloGuardia})</option>
+              <option value="consultorio">🏥 Solo Consultorio / Programado ({kpis.soloConsultorio})</option>
+              <option value="mixto">🔄 Mixtos: Consultorio + Guardia ({kpis.mixtoGuardia})</option>
+            </select>
+
+            <select
+              className="pm-select"
+              value={filterSede}
+              onChange={e => setFilterSede(e.target.value)}
+            >
+              <option value="">Todas las sedes</option>
+              <option value="SAN LUIS SUR">🏥 Sede 1 (San Luis Sur)</option>
+              <option value="SANTA FE">📍 Sede Santa Fe</option>
+              <option value="SAN LUIS NORTE">🏥 Sede 2 (San Luis Norte)</option>
+              <option value="SAN LUIS SEDE 3">🏥 Sede 3 (San Luis 463)</option>
+            </select>
+
+            {filterSede && (
+              <button
+                type="button"
+                className="pm-btn"
+                onClick={() => setSedeOnlyPrincipal(prev => !prev)}
+                style={{
+                  background: sedeOnlyPrincipal ? '#1E5FA6' : '#eff6ff',
+                  color: sedeOnlyPrincipal ? '#ffffff' : '#1E5FA6',
+                  borderColor: '#1E5FA6',
+                  padding: '0.45rem 0.72rem',
+                  fontSize: '0.75rem',
+                }}
+                title="Activá para mostrar únicamente los médicos cuya sede principal (mayor cantidad de atenciones) es la sede seleccionada"
+              >
+                🎯 {sedeOnlyPrincipal ? 'Solo Sede Principal ✓' : 'Solo Sede Principal'}
+              </button>
+            )}
           </div>
 
-          <select
-            className="pm-select"
-            value={filterEstado}
-            onChange={e => setFilterEstado(e.target.value)}
-          >
-            <option value="">Estado: Todos ({baseList.length})</option>
-            <option value="Activo">🟢 Activos ≤ 90 días ({kpis.activos})</option>
-            <option value="Baja Frecuencia">🟡 Baja Frecuencia 91-365d ({kpis.bajaFrec})</option>
-            <option value="Inactivo">🔴 Inactivos &gt; 365 días ({kpis.inactivos})</option>
-          </select>
+          <div className="pm-filters__row pm-filters__row--secondary">
+            <select
+              className="pm-select"
+              value={filterObraSocial}
+              onChange={e => setFilterObraSocial(e.target.value)}
+            >
+              <option value="">Obra Social recibida...</option>
+              {allObrasSociales.map(os => (
+                <option key={os} value={os}>{os}</option>
+              ))}
+            </select>
 
-          <EspecialidadSearchSelect
-            options={allEspecialidades}
-            value={filterEspecialidad}
-            onChange={setFilterEspecialidad}
-          />
+            <select
+              className="pm-select"
+              value={filterSeguro}
+              onChange={e => setFilterSeguro(e.target.value)}
+              title="Filtrar por actividades asistenciales, vinculación o legajo en SALUS"
+            >
+              <option value="">Perfil y Legajo: Todos</option>
+              <optgroup label="Actividades y Vinculación (SALUS)">
+                <option value="internacion">🛏️ Hace Internación</option>
+                <option value="quirofano">🔪 Hace Quirófano (CX)</option>
+                <option value="interconsultas">🩺 Hace Interconsultas</option>
+                <option value="alquila">🏢 Alquila Consultorio</option>
+                <option value="liquida">💵 Liquida Honorarios en SALUS</option>
+                <option value="jefe_servicio">👑 Jefe de Servicio</option>
+              </optgroup>
+              <optgroup label="Legajo Fiscal y Seguro">
+                <option value="con_cuil">🧾 Con CUIL / Razón Social ({kpis.conCuil})</option>
+                <option value="con_seguro">🛡️ Con Seguro RC cargado ({kpis.conSeguro})</option>
+                <option value="sin_seguro">⚠️ Sin Seguro RC ({kpis.total - kpis.conSeguro})</option>
+                <option value="con_sss">🏛️ Con N° Superintendencia SSS ({kpis.conSss})</option>
+              </optgroup>
+            </select>
 
-          <select
-            className="pm-select"
-            value={filterModalidad}
-            onChange={e => setFilterModalidad(e.target.value)}
-            title="Filtrar según si el médico atiende en Consultorio o en Agendas de Guardia"
-          >
-            <option value="">Modalidad: Todas</option>
-            <option value="guardia_convenios">📋 Nómina Guardia Convenios ({kpis.guardiaConvenios})</option>
-            <option value="solo_guardia">🚨 Solo de Guardia ({kpis.soloGuardia})</option>
-            <option value="excluir_guardia">🚫 Excluir Solo Guardia ({kpis.total - kpis.soloGuardia})</option>
-            <option value="consultorio">🏥 Solo Consultorio / Programado ({kpis.soloConsultorio})</option>
-            <option value="mixto">🔄 Mixtos: Consultorio + Guardia ({kpis.mixtoGuardia})</option>
-          </select>
+            <select
+              className="pm-select"
+              value={sortBy}
+              onChange={e => setSortBy(e.target.value)}
+              style={{ fontWeight: 700, color: '#1E5FA6' }}
+            >
+              <option value="ultima_desc">Ordenar: Última atención (Más reciente)</option>
+              <option value="ultima_asc">Ordenar: Última atención (Más antigua)</option>
+              <option value="total_desc">Ordenar: Mayor volumen de atenciones</option>
+              <option value="primera_asc">Ordenar: Antigüedad (Primera atención)</option>
+              <option value="nombre_asc">Ordenar: Alfabético (A → Z)</option>
+            </select>
 
-          <select
-            className="pm-select"
-            value={filterSede}
-            onChange={e => setFilterSede(e.target.value)}
-          >
-            <option value="">Todas las sedes</option>
-            <option value="SAN LUIS SUR">🏥 Sede 1 (San Luis Sur)</option>
-            <option value="SANTA FE">📍 Sede Santa Fe</option>
-            <option value="SAN LUIS NORTE">🏥 Sede 2 (San Luis Norte)</option>
-            <option value="SAN LUIS SEDE 3">🏥 Sede 3 (San Luis 463)</option>
-          </select>
-
-          <select
-            className="pm-select"
-            value={filterObraSocial}
-            onChange={e => setFilterObraSocial(e.target.value)}
-          >
-            <option value="">Obra Social recibida...</option>
-            {allObrasSociales.map(os => (
-              <option key={os} value={os}>{os}</option>
-            ))}
-          </select>
-
-          <select
-            className="pm-select"
-            value={filterSeguro}
-            onChange={e => setFilterSeguro(e.target.value)}
-            title="Filtrar por actividades asistenciales, vinculación o legajo en SALUS"
-          >
-            <option value="">Perfil y Legajo: Todos</option>
-            <optgroup label="Actividades y Vinculación (SALUS)">
-              <option value="internacion">🛏️ Hace Internación</option>
-              <option value="quirofano">🔪 Hace Quirófano (CX)</option>
-              <option value="interconsultas">🩺 Hace Interconsultas</option>
-              <option value="alquila">🏢 Alquila Consultorio</option>
-              <option value="liquida">💵 Liquida Honorarios en SALUS</option>
-              <option value="jefe_servicio">👑 Jefe de Servicio</option>
-            </optgroup>
-            <optgroup label="Legajo Fiscal y Seguro">
-              <option value="con_cuil">🧾 Con CUIL / Razón Social ({kpis.conCuil})</option>
-              <option value="con_seguro">🛡️ Con Seguro RC cargado ({kpis.conSeguro})</option>
-              <option value="sin_seguro">⚠️ Sin Seguro RC ({kpis.total - kpis.conSeguro})</option>
-              <option value="con_sss">🏛️ Con N° Superintendencia SSS ({kpis.conSss})</option>
-            </optgroup>
-          </select>
-
-          <select
-            className="pm-select"
-            value={sortBy}
-            onChange={e => setSortBy(e.target.value)}
-            style={{ fontWeight: 700, color: '#1E5FA6' }}
-          >
-            <option value="ultima_desc">Ordenar: Última atención (Más reciente)</option>
-            <option value="ultima_asc">Ordenar: Última atención (Más antigua)</option>
-            <option value="total_desc">Ordenar: Mayor volumen de atenciones</option>
-            <option value="primera_asc">Ordenar: Antigüedad (Primera atención)</option>
-            <option value="nombre_asc">Ordenar: Alfabético (A → Z)</option>
-          </select>
-
-          <button
-            type="button"
-            className="pm-btn"
-            onClick={() => setOnlyWithPhoto(prev => !prev)}
-            style={{
-              background: onlyWithPhoto ? '#1E5FA6' : '#f8fafc',
-              color: onlyWithPhoto ? '#ffffff' : '#334155',
-              borderColor: onlyWithPhoto ? '#1E5FA6' : '#cbd5e1',
-            }}
-            title="Filtrar médicos que tienen fotografía cargada en Prestadores"
-          >
-            📷 Con foto ({kpis.conFoto})
-          </button>
-
-          {(searchTerm || onlyWithPhoto || filterEstado || filterModalidad || filterSeguro || filterEspecialidad || filterSede || filterObraSocial) && (
             <button
               type="button"
-              className="pm-btn pm-btn--secondary"
-              onClick={() => {
-                setSearchTerm('');
-                setOnlyWithPhoto(false);
-                setFilterEstado('');
-                setFilterModalidad('');
-                setFilterSeguro('');
-                setFilterEspecialidad('');
-                setFilterSede('');
-                setFilterObraSocial('');
+              className="pm-btn"
+              onClick={() => setOnlyWithPhoto(prev => !prev)}
+              style={{
+                background: onlyWithPhoto ? '#1E5FA6' : '#f8fafc',
+                color: onlyWithPhoto ? '#ffffff' : '#334155',
+                borderColor: onlyWithPhoto ? '#1E5FA6' : '#cbd5e1',
+                padding: '0.45rem 0.78rem',
               }}
+              title="Filtrar médicos que tienen fotografía cargada en Prestadores"
             >
-              Limpiar
+              📷 Con foto ({kpis.conFoto})
             </button>
+
+            <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span className="pm-result-pill">
+                Mostrando <strong>{filteredDoctors.length.toLocaleString('es-AR')}</strong> de {baseList.length.toLocaleString('es-AR')}
+              </span>
+
+              {activeFiltersList.length > 0 && (
+                <button
+                  type="button"
+                  className="pm-btn pm-btn--secondary"
+                  style={{ padding: '0.42rem 0.72rem', fontSize: '0.75rem' }}
+                  onClick={() => {
+                    setSearchTerm('');
+                    setOnlyWithPhoto(false);
+                    setFilterEstado('');
+                    setFilterModalidad('');
+                    setFilterSeguro('');
+                    setFilterEspecialidad('');
+                    setFilterSede('');
+                    setSedeOnlyPrincipal(false);
+                    setFilterObraSocial('');
+                  }}
+                >
+                  Limpiar filtros
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Barra contextual de filtros activos + Exportar Excel exacto */}
+          {activeFiltersList.length > 0 && (
+            <div className="pm-active-bar">
+              <div className="pm-active-bar__chips">
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#475569' }}>Filtros activos:</span>
+                {activeFiltersList.map(f => (
+                  <span key={f.key} className="pm-active-chip">
+                    <span>{f.label}: <strong>{f.value}</strong></span>
+                    <button type="button" onClick={f.clear} title={`Quitar filtro ${f.label}`}>&times;</button>
+                  </span>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="pm-btn pm-btn--excel"
+                style={{ padding: '0.38rem 0.85rem', fontSize: '0.76rem' }}
+                onClick={handleExportExcel}
+                disabled={exportingExcel || filteredDoctors.length === 0}
+              >
+                {exportingExcel ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
+                {exportingExcel ? 'Generando...' : `Exportar estos ${filteredDoctors.length} médicos a Excel`}
+              </button>
+            </div>
           )}
         </div>
       )}

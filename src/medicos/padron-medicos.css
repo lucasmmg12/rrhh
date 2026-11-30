@@ -18,12 +18,13 @@
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: linear-gradient(135deg, #ffffff 0%, #f8fbff 100%);
+  border: 1px solid #dbe6f3;
+  border-left: 5px solid #1E5FA6;
   border-radius: 12px;
   padding: 1.15rem 1.5rem;
   margin-bottom: 1.15rem;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 2px 8px rgba(30, 95, 166, 0.05);
 }
 
 .pm-header__title {
@@ -199,17 +200,90 @@
   font-weight: 700;
 }
 
-/* Filter Bar */
-.pm-filters {
+/* Filter Bar (Estética QOAG en 2 filas alineadas + Chips Activos) */
+.pm-filters-card {
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
-  padding: 0.85rem 1.1rem;
+  padding: 0.9rem 1.1rem;
   margin-bottom: 1rem;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 0.65rem;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+
+.pm-filters__row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
   flex-wrap: wrap;
+}
+
+.pm-filters__row--secondary {
+  padding-top: 0.6rem;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.pm-result-pill {
+  font-size: 0.75rem;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: 0.3rem 0.75rem;
+  white-space: nowrap;
+}
+
+.pm-active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.85rem;
+  background: #f0f7ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 9px;
+}
+
+.pm-active-bar__chips {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.pm-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #ffffff;
+  color: #1E5FA6;
+  border: 1px solid #93c5fd;
+  border-radius: 999px;
+  padding: 0.18rem 0.55rem;
+  font-size: 0.72rem;
+}
+
+.pm-active-chip button {
+  border: none;
+  background: #dbeafe;
+  color: #1e40af;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pm-active-chip button:hover {
+  background: #bfdbfe;
 }
 
 .pm-search-wrap {
