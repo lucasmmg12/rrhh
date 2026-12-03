@@ -2,9 +2,24 @@ import ExcelJS from 'exceljs';
 
 function formatDateAR(isoStr) {
   if (!isoStr) return '—';
-  const parts = String(isoStr).split('T')[0].split('-');
+  const clean = String(isoStr).split('T')[0];
+  if (clean.startsWith('1900')) return '—';
+  const parts = clean.split('-');
   if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
   return isoStr;
+}
+
+function calcEdad(isoStr) {
+  if (!isoStr) return '—';
+  const clean = String(isoStr).split('T')[0];
+  if (clean.startsWith('1900')) return '—';
+  const nac = new Date(clean + 'T00:00:00');
+  if (isNaN(nac.getTime())) return '—';
+  const today = new Date();
+  let edad = today.getFullYear() - nac.getFullYear();
+  const m = today.getMonth() - nac.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < nac.getDate())) edad--;
+  return edad >= 18 && edad <= 105 ? `${edad} años` : '—';
 }
 
 function formatAntiguedad(primeraIso, ultimaIso) {
@@ -67,6 +82,8 @@ export async function exportPadronToStyledExcel(doctors, activeFiltersMeta = [])
     { key: 'sedes', header: 'Sedes de Atención', width: 28 },
     { key: 'cuil', header: 'CUIL / CUIT', width: 17 },
     { key: 'dni', header: 'DNI', width: 13 },
+    { key: 'fecha_nacimiento', header: 'Fecha de Nacimiento', width: 18 },
+    { key: 'edad', header: 'Edad', width: 11 },
     { key: 'razon_social', header: 'Razón Social', width: 28 },
     { key: 'direccion', header: 'Dirección', width: 34 },
     { key: 'seguro', header: 'Seguro RC', width: 22 },
@@ -249,6 +266,8 @@ export async function exportPadronToStyledExcel(doctors, activeFiltersMeta = [])
       (d.sedes || []).map(s => `${s.sede} (${s.cantidad})`).join(' | '),
       d.cuil || '',
       d.dni || d.nif || '',
+      formatDateAR(d.fecha_nacimiento),
+      calcEdad(d.fecha_nacimiento),
       d.razon_social || '',
       d.direccion || '',
       d.seguro || '',
@@ -269,10 +288,19 @@ export async function exportPadronToStyledExcel(doctors, activeFiltersMeta = [])
 
     const isZebra = idx % 2 === 1;
     rowValues.forEach((val, cIdx) => {
+      const colKey = columns[cIdx]?.key;
       const cell = row.getCell(cIdx + 1);
       cell.value = val;
       cell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF1E293B' } };
-      cell.alignment = { vertical: 'middle', horizontal: cIdx === 0 ? 'center' : (cIdx === 21 ? 'right' : 'left') };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal:
+          colKey === 'idx' || colKey === 'fecha_nacimiento' || colKey === 'edad'
+            ? 'center'
+            : colKey === 'atenciones'
+            ? 'right'
+            : 'left',
+      };
       cell.fill = {
         type: 'pattern',
         pattern: 'solid',
@@ -283,15 +311,15 @@ export async function exportPadronToStyledExcel(doctors, activeFiltersMeta = [])
         right: { style: 'thin', color: { argb: 'FFF1F5F9' } },
       };
 
-      if (cIdx === 1) {
+      if (colKey === 'nombre') {
         cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } };
       }
-      if (cIdx === 21) {
+      if (colKey === 'atenciones') {
         cell.numFmt = '#,##0';
         cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF1E5FA6' } };
       }
       // Color semántico en Estado
-      if (cIdx === 6) {
+      if (colKey === 'estado') {
         cell.alignment = { vertical: 'middle', horizontal: 'center' };
         if (val === 'Activo') {
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCFCE7' } };
@@ -305,7 +333,7 @@ export async function exportPadronToStyledExcel(doctors, activeFiltersMeta = [])
         }
       }
       // Destacar Solo Guardia
-      if (cIdx === 7 && val === 'Solo Guardia') {
+      if (colKey === 'modalidad' && val === 'Solo Guardia') {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFBEB' } };
         cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFB45309' } };
       }
